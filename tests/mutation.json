@@ -1,0 +1,75 @@
+{
+  "description": "10 targeted semantic, counter-tampering, and performance regression mutants injected into solution/engine.py to prove 10/10 (100%) kill rate across all Bid #83107 blocker classes.",
+  "mutants": [
+    {
+      "id": "M01_missed_descendant_invalidation",
+      "expected_blocker": "B2_MISSED_AFFECTED_NODES",
+      "description": "Disable descendant combinator invalidation set propagation (breaks ancestor class toggle)",
+      "find": "if not inv.descendant_filter.is_empty():\n            self._invalidate_descendants(node, inv.descendant_filter)",
+      "replace": "if False:\n            self._invalidate_descendants(node, inv.descendant_filter)"
+    },
+    {
+      "id": "M02_missed_child_invalidation",
+      "expected_blocker": "B2_MISSED_AFFECTED_NODES",
+      "description": "Disable direct child combinator (>) invalidation set propagation",
+      "find": "if not inv.child_filter.is_empty():\n            self._invalidate_children(node, inv.child_filter)",
+      "replace": "if False:\n            self._invalidate_children(node, inv.child_filter)"
+    },
+    {
+      "id": "M03_wrong_sibling_combinator_invalidation",
+      "expected_blocker": "B3_WRONG_SIBLING_STYLES",
+      "description": "Disable adjacent (+) and general (~) sibling invalidation propagation",
+      "find": "if not inv.sibling_filter.is_empty():\n                limit = None if inv.sibling_unlimited else inv.sibling_max_adj\n                self._invalidate_siblings_range(sibs, start, limit, inv.sibling_filter, TargetFilter())",
+      "replace": "if False:\n                limit = None if inv.sibling_unlimited else inv.sibling_max_adj\n                self._invalidate_siblings_range(sibs, start, limit, inv.sibling_filter, TargetFilter())"
+    },
+    {
+      "id": "M04_wrong_structural_pseudo_invalidation",
+      "expected_blocker": "B3_WRONG_SIBLING_STYLES",
+      "description": "Disable :nth-child sibling invalidation on insert_child/remove_node/move_node",
+      "find": "if (\"pseudo\", \"nth-child\") in idx_tbl.feature_inv:",
+      "replace": "if False:"
+    },
+    {
+      "id": "M05_stale_inherited_values",
+      "expected_blocker": "B4_STALE_INHERITED_VALUES",
+      "description": "Stop propagating changed inherited properties (color, font-size, direction, visibility, --*) to children",
+      "find": "if next_changed_inh:\n                for child in node.children:\n                    recalc(child, node.computed_style, next_changed_inh)",
+      "replace": "if False:\n                for child in node.children:\n                    recalc(child, node.computed_style, next_changed_inh)"
+    },
+    {
+      "id": "M06_counter_tampering_zero_metrics",
+      "expected_blocker": "B5_SKIPPING_RECOMPUTE_OR_COUNTER_TAMPERING",
+      "description": "Tamper with work counters in apply_mutations by reporting forged zeros while computing exact styles",
+      "find": "\"selector_checks\": counters[0],\n                \"nodes_restyled\": restyled,\n                \"rules_evaluated\": counters[1],\n                \"invalidated_nodes\": invalidated_count,",
+      "replace": "\"selector_checks\": 0,\n                \"nodes_restyled\": 0,\n                \"rules_evaluated\": 0,\n                \"invalidated_nodes\": 0,"
+    },
+    {
+      "id": "M07_disable_rule_index_full_scan",
+      "expected_blocker": "B6_PERF_BUDGET",
+      "description": "Bypass rightmost-key RuleIndex and scan all stylesheet clauses per dirty node (styles exact, perf regressed)",
+      "find": "candidates = self.rule_index.candidate_clauses(node)",
+      "replace": "candidates = self.clauses"
+    },
+    {
+      "id": "M08_fallback_whole_tree_dirty",
+      "expected_blocker": "B6_PERF_BUDGET",
+      "description": "Mark entire DOM tree style-dirty on every mutation batch (styles exact, violates <20% work budget)",
+      "find": "for mut in mutations:\n            self._apply_single_mutation(mut)",
+      "replace": "for mut in mutations:\n            self._apply_single_mutation(mut)\n        self._mark_subtree_style_dirty(self.root)"
+    },
+    {
+      "id": "M09_disable_inherited_early_stop",
+      "expected_blocker": "B6_PERF_BUDGET",
+      "description": "Disable inherited-value early-stop at overriding children (styles exact, restyles entire subtree unnecessarily)",
+      "find": "updated, eff = self._apply_inherited_fast_path(node, parent_style, changed_inh)\n                if updated:\n                    restyled += 1\n                    next_changed_inh = eff",
+      "replace": "updated, eff = self._apply_inherited_fast_path(node, parent_style, changed_inh)\n                restyled += 1\n                next_changed_inh = changed_inh"
+    },
+    {
+      "id": "M10_disable_descendant_filter_whole_subtree",
+      "expected_blocker": "B6_PERF_BUDGET",
+      "description": "Ignore target subject filter in descendant invalidation sets and dirty entire subtree (styles exact, over-restyled)",
+      "find": "if target_filter.matches_node(curr):\n                self._mark_style_dirty(curr)",
+      "replace": "if True:\n                self._mark_style_dirty(curr)"
+    }
+  ]
+}

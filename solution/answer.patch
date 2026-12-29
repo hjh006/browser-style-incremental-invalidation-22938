@@ -1,0 +1,1302 @@
+--- starter/engine.py	2026-12-29 08:29:51.235866021 +0000
++++ solution/engine.py	2026-12-29 08:33:30.683952920 +0000
+@@ -1,9 +1,9 @@
+-"""Baseline full-tree browser style engine for Order #22938.
++"""Incremental CSS style engine with rule indexing and Blink/Servo-style invalidation sets.
+ 
+-Functionally correct reference baseline for the supported CSS selector, cascade,
+-inheritance, and DOM mutation specification. On every mutation batch, this
+-starter implementation naively recomputes styles for every node in the DOM tree
+-against every rule in the stylesheet (O(N * R) work per batch).
++Implements rightmost-key rule indexing (SelectorMap), combinator-driven invalidation sets
++(descendant, direct-child, adjacent-sibling, general-sibling, sibling-descendant, and
++structural pseudo-class invalidation), O(depth) ancestor dirty-bit propagation, cached
++author declarations for inline-style fast-paths, and inherited-value early-stop.
+ """
+ from __future__ import annotations
+ 
+@@ -12,7 +12,7 @@
+ import time
+ from dataclasses import dataclass, field
+ from pathlib import Path
+-from typing import Any, Dict, List, Optional, Tuple
++from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+ 
+ INHERITED_DEFAULTS: Dict[str, str] = {
+     "color": "black",
+@@ -51,7 +51,7 @@
+ @dataclass(frozen=True)
+ class ComplexSelector:
+     compounds: Tuple[CompoundSelector, ...]
+-    combinators: Tuple[str, ...]  # len == len(compounds) - 1; each in {" ", ">", "+", "~"}
++    combinators: Tuple[str, ...]
+     specificity: Tuple[int, int, int]
+ 
+ 
+@@ -65,18 +65,78 @@
+ 
+ 
+ @dataclass
++class TargetFilter:
++    """Selective rightmost-subject filter for invalidation sets."""
++
++    ids: Set[str] = field(default_factory=set)
++    classes: Set[str] = field(default_factory=set)
++    attrs: Set[str] = field(default_factory=set)
++    tags: Set[str] = field(default_factory=set)
++    match_all: bool = False
++
++    def is_empty(self) -> bool:
++        return not (self.match_all or self.ids or self.classes or self.attrs or self.tags)
++
++    def add_compound(self, comp: CompoundSelector, class_freq: Dict[str, int]) -> None:
++        if self.match_all:
++            return
++        if comp.ids:
++            self.ids.add(comp.ids[0])
++        elif comp.classes:
++            rarest = min(comp.classes, key=lambda c: (class_freq.get(c, 0), c))
++            self.classes.add(rarest)
++        elif comp.attrs:
++            self.attrs.add(comp.attrs[0].name)
++        elif comp.tag is not None:
++            self.tags.add(comp.tag)
++        else:
++            self.match_all = True
++
++    def matches_node(self, node: DOMNode) -> bool:
++        if self.match_all:
++            return True
++        if self.ids and node.html_id in self.ids:
++            return True
++        if self.classes and not self.classes.isdisjoint(node.class_set):
++            return True
++        if self.attrs and any(a in node.attrs for a in self.attrs):
++            return True
++        if self.tags and node.tag in self.tags:
++            return True
++        return False
++
++
++@dataclass
++class FeatureInvalidation:
++    """Blink/Servo-style invalidation sets keyed by a single selector feature."""
++
++    self_filter: TargetFilter = field(default_factory=TargetFilter)
++    child_filter: TargetFilter = field(default_factory=TargetFilter)
++    descendant_filter: TargetFilter = field(default_factory=TargetFilter)
++    sibling_filter: TargetFilter = field(default_factory=TargetFilter)
++    sibling_max_adj: int = 0
++    sibling_unlimited: bool = False
++    sib_desc_filter: TargetFilter = field(default_factory=TargetFilter)
++    sib_desc_max_adj: int = 0
++    sib_desc_unlimited: bool = False
++
++
++@dataclass
+ class DOMNode:
+     node_id: str
+     tag: str
+     html_id: Optional[str] = None
+     classes: List[str] = field(default_factory=list)
+-    class_set: set[str] = field(default_factory=set)
++    class_set: Set[str] = field(default_factory=set)
+     attrs: Dict[str, str] = field(default_factory=dict)
+     inline_normal: Dict[str, str] = field(default_factory=dict)
+     inline_important: Dict[str, str] = field(default_factory=dict)
++    author_normal: Dict[str, str] = field(default_factory=dict)
++    author_important: Dict[str, str] = field(default_factory=dict)
+     parent: Optional[DOMNode] = None
+     children: List[DOMNode] = field(default_factory=list)
+     sibling_index: int = 0
++    has_dirty_descendant: bool = False
+     computed_style: Dict[str, str] = field(default_factory=dict)
+ 
+     def prev_sibling(self) -> Optional[DOMNode]:
+@@ -87,9 +147,7 @@
+ 
+ def _normalize_prop_name(raw_prop: str) -> str:
+     prop = raw_prop.strip()
+-    if prop.startswith("--"):
+-        return prop
+-    return prop.lower()
++    return prop if prop.startswith("--") else prop.lower()
+ 
+ 
+ def _parse_decl_value(raw_val: str) -> Tuple[str, bool]:
+@@ -133,40 +191,37 @@
+     return (a, b)
+ 
+ 
++def _advance_delimiters(ch: str, quote: Optional[str], brk: int, par: int) -> Tuple[Optional[str], int, int]:
++    if quote is not None:
++        return (None if ch == quote else quote), brk, par
++    if ch in ("'", '"'):
++        return ch, brk, par
++    if ch == "[":
++        return None, brk + 1, par
++    if ch == "]":
++        return None, max(0, brk - 1), par
++    if ch == "(":
++        return None, brk, par + 1
++    if ch == ")":
++        return None, brk, max(0, par - 1)
++    return None, brk, par
++
++
+ def _split_selector_list(selector_text: str) -> List[str]:
+     parts: List[str] = []
+     buf: List[str] = []
+-    bracket_depth = 0
+-    paren_depth = 0
++    brk = 0
++    par = 0
+     quote: Optional[str] = None
+     for ch in selector_text:
+-        if quote is not None:
+-            buf.append(ch)
+-            if ch == quote:
+-                quote = None
+-            continue
+-        if ch in ("'", '"'):
+-            quote = ch
+-            buf.append(ch)
+-        elif ch == "[":
+-            bracket_depth += 1
+-            buf.append(ch)
+-        elif ch == "]":
+-            bracket_depth = max(0, bracket_depth - 1)
+-            buf.append(ch)
+-        elif ch == "(":
+-            paren_depth += 1
+-            buf.append(ch)
+-        elif ch == ")":
+-            paren_depth = max(0, paren_depth - 1)
+-            buf.append(ch)
+-        elif ch == "," and bracket_depth == 0 and paren_depth == 0:
++        if quote is None and brk == 0 and par == 0 and ch == ",":
+             part = "".join(buf).strip()
+             if part:
+                 parts.append(part)
+             buf = []
+-        else:
+-            buf.append(ch)
++            continue
++        quote, brk, par = _advance_delimiters(ch, quote, brk, par)
++        buf.append(ch)
+     tail = "".join(buf).strip()
+     if tail:
+         parts.append(tail)
+@@ -180,44 +235,13 @@
+     n = len(s)
+     i = 0
+     buf: List[str] = []
+-    bracket_depth = 0
+-    paren_depth = 0
++    brk = 0
++    par = 0
+     quote: Optional[str] = None
+ 
+     while i < n:
+         ch = s[i]
+-        if quote is not None:
+-            buf.append(ch)
+-            if ch == quote:
+-                quote = None
+-            i += 1
+-            continue
+-        if ch in ("'", '"'):
+-            quote = ch
+-            buf.append(ch)
+-            i += 1
+-            continue
+-        if ch == "[":
+-            bracket_depth += 1
+-            buf.append(ch)
+-            i += 1
+-            continue
+-        if ch == "]":
+-            bracket_depth = max(0, bracket_depth - 1)
+-            buf.append(ch)
+-            i += 1
+-            continue
+-        if ch == "(":
+-            paren_depth += 1
+-            buf.append(ch)
+-            i += 1
+-            continue
+-        if ch == ")":
+-            paren_depth = max(0, paren_depth - 1)
+-            buf.append(ch)
+-            i += 1
+-            continue
+-        if bracket_depth == 0 and paren_depth == 0 and (ch.isspace() or ch in ">+~"):
++        if quote is None and brk == 0 and par == 0 and (ch.isspace() or ch in ">+~"):
+             token = "".join(buf).strip()
+             if token:
+                 compounds.append(token)
+@@ -230,6 +254,7 @@
+             if compounds and i < n:
+                 combinators.append(comb)
+             continue
++        quote, brk, par = _advance_delimiters(ch, quote, brk, par)
+         buf.append(ch)
+         i += 1
+ 
+@@ -262,6 +287,60 @@
+     return s[start:i], i
+ 
+ 
++def _scan_balanced(s: str, start: int, open_ch: str, close_ch: str) -> int:
++    depth = 1
++    j = start
++    n = len(s)
++    quote: Optional[str] = None
++    while j < n and depth > 0:
++        c = s[j]
++        if quote is not None:
++            if c == quote:
++                quote = None
++        elif c in ("'", '"'):
++            quote = c
++        elif c == open_ch:
++            depth += 1
++        elif c == close_ch:
++            depth -= 1
++        j += 1
++    if depth != 0:
++        raise ValueError(f"Unclosed delimiter {open_ch!r} in {s!r}")
++    return j
++
++
++def _parse_pseudo_token(
++    s: str,
++    i: int,
++    pseudos: List[PseudoSelector],
++    negations: List[CompoundSelector],
++    specs: List[int],
++) -> int:
++    name, i = _read_ident(s, i + 1)
++    lname = name.lower()
++    if lname in ("first-child", "last-child"):
++        pseudos.append(PseudoSelector(kind=lname))
++        specs[1] += 1
++        return i
++    if lname in ("nth-child", "not"):
++        if i >= len(s) or s[i] != "(":
++            raise ValueError(f"Expected '(' after :{lname} in {s!r}")
++        j = _scan_balanced(s, i + 1, "(", ")")
++        arg = s[i + 1 : j - 1].strip()
++        if lname == "nth-child":
++            a_val, b_val = _parse_nth_expr(arg)
++            pseudos.append(PseudoSelector(kind="nth-child", a=a_val, b=b_val))
++            specs[1] += 1
++        else:
++            neg_comp = _parse_compound(arg)
++            negations.append(neg_comp)
++            specs[0] += neg_comp.specificity[0]
++            specs[1] += neg_comp.specificity[1]
++            specs[2] += neg_comp.specificity[2]
++        return j
++    raise ValueError(f"Unsupported pseudo-class :{name} in {s!r}")
++
++
+ def _parse_compound(text: str) -> CompoundSelector:
+     s = text.strip()
+     n = len(s)
+@@ -272,9 +351,7 @@
+     attrs: List[AttrSelector] = []
+     pseudos: List[PseudoSelector] = []
+     negations: List[CompoundSelector] = []
+-    spec_a = 0
+-    spec_b = 0
+-    spec_c = 0
++    specs = [0, 0, 0]
+ 
+     while i < n:
+         ch = s[i]
+@@ -283,78 +360,24 @@
+         elif ch == "#":
+             ident, i = _read_ident(s, i + 1)
+             ids.append(ident)
+-            spec_a += 1
++            specs[0] += 1
+         elif ch == ".":
+             ident, i = _read_ident(s, i + 1)
+             classes.append(ident)
+-            spec_b += 1
++            specs[1] += 1
+         elif ch == "[":
+-            end = i + 1
+-            q: Optional[str] = None
+-            while end < n:
+-                c = s[end]
+-                if q is not None:
+-                    if c == q:
+-                        q = None
+-                elif c in ("'", '"'):
+-                    q = c
+-                elif c == "]":
+-                    break
+-                end += 1
+-            if end >= n:
+-                raise ValueError(f"Unclosed attribute selector: {text!r}")
+-            attrs.append(_parse_attr_selector(s[i + 1 : end]))
+-            spec_b += 1
+-            i = end + 1
++            j = _scan_balanced(s, i + 1, "[", "]")
++            attrs.append(_parse_attr_selector(s[i + 1 : j - 1]))
++            specs[1] += 1
++            i = j
+         elif ch == ":":
+-            name, i = _read_ident(s, i + 1)
+-            lname = name.lower()
+-            if lname == "first-child":
+-                pseudos.append(PseudoSelector(kind="first-child"))
+-                spec_b += 1
+-            elif lname == "last-child":
+-                pseudos.append(PseudoSelector(kind="last-child"))
+-                spec_b += 1
+-            elif lname in ("nth-child", "not"):
+-                if i >= n or s[i] != "(":
+-                    raise ValueError(f"Expected '(' after :{lname} in {text!r}")
+-                depth = 1
+-                j = i + 1
+-                q = None
+-                while j < n and depth > 0:
+-                    c = s[j]
+-                    if q is not None:
+-                        if c == q:
+-                            q = None
+-                    elif c in ("'", '"'):
+-                        q = c
+-                    elif c == "(":
+-                        depth += 1
+-                    elif c == ")":
+-                        depth -= 1
+-                    j += 1
+-                if depth != 0:
+-                    raise ValueError(f"Unclosed ':{lname}(' in {text!r}")
+-                arg = s[i + 1 : j - 1].strip()
+-                i = j
+-                if lname == "nth-child":
+-                    a_val, b_val = _parse_nth_expr(arg)
+-                    pseudos.append(PseudoSelector(kind="nth-child", a=a_val, b=b_val))
+-                    spec_b += 1
+-                else:
+-                    neg_comp = _parse_compound(arg)
+-                    negations.append(neg_comp)
+-                    spec_a += neg_comp.specificity[0]
+-                    spec_b += neg_comp.specificity[1]
+-                    spec_c += neg_comp.specificity[2]
+-            else:
+-                raise ValueError(f"Unsupported pseudo-class :{name} in {text!r}")
++            i = _parse_pseudo_token(s, i, pseudos, negations, specs)
+         else:
+             ident, i = _read_ident(s, i)
+             if not ident:
+                 raise ValueError(f"Unexpected character {ch!r} in selector {text!r}")
+             tag = ident.lower()
+-            spec_c += 1
++            specs[2] += 1
+ 
+     return CompoundSelector(
+         tag=tag,
+@@ -363,7 +386,7 @@
+         attrs=tuple(attrs),
+         pseudos=tuple(pseudos),
+         negations=tuple(negations),
+-        specificity=(spec_a, spec_b, spec_c),
++        specificity=(specs[0], specs[1], specs[2]),
+     )
+ 
+ 
+@@ -389,13 +412,9 @@
+     if sel.op == "=":
+         return actual == val
+     if sel.op == "~=":
+-        if not val or any(ch.isspace() for ch in val):
+-            return False
+-        return val in actual.split()
++        return bool(val) and not any(ch.isspace() for ch in val) and (val in actual.split())
+     if sel.op == "^=":
+-        if not val:
+-            return False
+-        return actual.startswith(val)
++        return bool(val) and actual.startswith(val)
+     return False
+ 
+ 
+@@ -416,9 +435,7 @@
+         if a == 0:
+             return idx_1 == b
+         diff = idx_1 - b
+-        if a > 0:
+-            return diff >= 0 and diff % a == 0
+-        return diff <= 0 and diff % a == 0
++        return (diff >= 0 and diff % a == 0) if a > 0 else (diff <= 0 and diff % a == 0)
+     return False
+ 
+ 
+@@ -447,7 +464,7 @@
+     if raw is None:
+         return []
+     tokens = raw.split() if isinstance(raw, str) else [str(x).strip() for x in raw]
+-    seen: set[str] = set()
++    seen: Set[str] = set()
+     out: List[str] = []
+     for tok in tokens:
+         if tok and tok not in seen:
+@@ -456,8 +473,207 @@
+     return out
+ 
+ 
++def _extract_compound_features(comp: CompoundSelector) -> List[Tuple[str, str]]:
++    feats: List[Tuple[str, str]] = []
++    if comp.tag is not None:
++        feats.append(("tag", comp.tag))
++    for req_id in comp.ids:
++        feats.append(("id", req_id))
++    for cls in comp.classes:
++        feats.append(("class", cls))
++    for attr in comp.attrs:
++        feats.append(("attr", attr.name))
++    for pseudo in comp.pseudos:
++        feats.append(("pseudo", pseudo.kind))
++    for neg in comp.negations:
++        feats.extend(_extract_compound_features(neg))
++    return feats
++
++
++def _has_positive_feature(comp: CompoundSelector) -> bool:
++    return bool(comp.ids or comp.classes or comp.attrs or comp.tag is not None)
++
++
++def _node_positive_features(node: DOMNode) -> List[Tuple[str, str]]:
++    feats: List[Tuple[str, str]] = [("tag", node.tag)]
++    if node.html_id is not None:
++        feats.append(("id", node.html_id))
++    for cls in node.classes:
++        feats.append(("class", cls))
++    for attr_name in node.attrs:
++        feats.append(("attr", attr_name))
++    return feats
++
++
++def _explicit_specified_value(node: DOMNode, prop: str) -> Optional[str]:
++    if prop in node.inline_important:
++        return node.inline_important[prop]
++    if prop in node.author_important:
++        return node.author_important[prop]
++    if prop in node.inline_normal:
++        return node.inline_normal[prop]
++    if prop in node.author_normal:
++        return node.author_normal[prop]
++    return None
++
++
++class RuleIndex:
++    """Rightmost-compound rule index and combinator-driven invalidation table."""
++
++    def __init__(self, clauses: List[StyleClause]) -> None:
++        self.all_clauses: List[StyleClause] = clauses
++        self.by_id: Dict[str, List[StyleClause]] = {}
++        self.by_class: Dict[str, List[StyleClause]] = {}
++        self.by_attr: Dict[str, List[StyleClause]] = {}
++        self.by_tag: Dict[str, List[StyleClause]] = {}
++        self.universal: List[StyleClause] = []
++
++        self.feature_inv: Dict[Tuple[str, str], FeatureInvalidation] = {}
++        self.plus_max_chain: int = 0
++        self.plus_direct_filter: TargetFilter = TargetFilter()
++        self.plus_desc_filter: TargetFilter = TargetFilter()
++        self.tilde_universal_direct: TargetFilter = TargetFilter()
++        self.tilde_universal_desc: TargetFilter = TargetFilter()
++        self.has_ancestor_sibling_or_structural: bool = False
++        self.compile_ops: int = 0
++
++        self._build(clauses)
++
++    def _get_inv(self, feat: Tuple[str, str]) -> FeatureInvalidation:
++        inv = self.feature_inv.get(feat)
++        if inv is None:
++            inv = FeatureInvalidation()
++            self.feature_inv[feat] = inv
++        return inv
++
++    def _index_clause_bucket(self, clause: StyleClause, subject: CompoundSelector, class_freq: Dict[str, int]) -> None:
++        if subject.ids:
++            self.by_id.setdefault(subject.ids[0], []).append(clause)
++        elif subject.classes:
++            rarest = min(subject.classes, key=lambda c: (class_freq.get(c, 0), c))
++            self.by_class.setdefault(rarest, []).append(clause)
++        elif subject.attrs:
++            self.by_attr.setdefault(subject.attrs[0].name, []).append(clause)
++        elif subject.tag is not None:
++            self.by_tag.setdefault(subject.tag, []).append(clause)
++        else:
++            self.universal.append(clause)
++        self.compile_ops += 1
++
++    def _register_combinator_invalidation(
++        self,
++        comp: CompoundSelector,
++        suffix_combs: Tuple[str, ...],
++        subject: CompoundSelector,
++        class_freq: Dict[str, int],
++    ) -> None:
++        feats = _extract_compound_features(comp)
++        first = suffix_combs[0]
++        if first == ">":
++            is_child_only = all(c in ("+", "~") for c in suffix_combs[1:])
++            for feat in feats:
++                inv = self._get_inv(feat)
++                if is_child_only:
++                    inv.child_filter.add_compound(subject, class_freq)
++                else:
++                    inv.descendant_filter.add_compound(subject, class_freq)
++                self.compile_ops += 1
++            return
++
++        if first == " ":
++            for feat in feats:
++                self._get_inv(feat).descendant_filter.add_compound(subject, class_freq)
++                self.compile_ops += 1
++            return
++
++        # Leading sibling combinator ("+" or "~")
++        split_idx = 0
++        while split_idx < len(suffix_combs) and suffix_combs[split_idx] in ("+", "~"):
++            split_idx += 1
++        sib_prefix = suffix_combs[:split_idx]
++        has_desc = split_idx < len(suffix_combs)
++        all_plus = all(c == "+" for c in sib_prefix)
++        plus_len = len(sib_prefix)
++
++        if all_plus:
++            self.plus_max_chain = max(self.plus_max_chain, plus_len)
++            if has_desc:
++                self.plus_desc_filter.add_compound(subject, class_freq)
++            else:
++                self.plus_direct_filter.add_compound(subject, class_freq)
++        elif not _has_positive_feature(comp):
++            if has_desc:
++                self.tilde_universal_desc.add_compound(subject, class_freq)
++            else:
++                self.tilde_universal_direct.add_compound(subject, class_freq)
++
++        for feat in feats:
++            inv = self._get_inv(feat)
++            if has_desc:
++                inv.sib_desc_filter.add_compound(subject, class_freq)
++                if all_plus:
++                    inv.sib_desc_max_adj = max(inv.sib_desc_max_adj, plus_len)
++                else:
++                    inv.sib_desc_unlimited = True
++            else:
++                inv.sibling_filter.add_compound(subject, class_freq)
++                if all_plus:
++                    inv.sibling_max_adj = max(inv.sibling_max_adj, plus_len)
++                else:
++                    inv.sibling_unlimited = True
++            self.compile_ops += 1
++
++    def _build(self, clauses: List[StyleClause]) -> None:
++        class_freq: Dict[str, int] = {}
++        for clause in clauses:
++            for cls in clause.selector.compounds[-1].classes:
++                class_freq[cls] = class_freq.get(cls, 0) + 1
++
++        for clause in clauses:
++            compounds = clause.selector.compounds
++            combs = clause.selector.combinators
++            subject = compounds[-1]
++            self._index_clause_bucket(clause, subject, class_freq)
++
++            for feat in _extract_compound_features(subject):
++                inv = self._get_inv(feat)
++                inv.self_filter.add_compound(subject, class_freq)
++                self.compile_ops += 1
++
++            for idx in range(len(compounds) - 1):
++                comp = compounds[idx]
++                suffix = combs[idx:]
++                if any(c in (" ", ">") for c in suffix):
++                    if comp.pseudos or any(neg.pseudos for neg in comp.negations):
++                        self.has_ancestor_sibling_or_structural = True
++                    if suffix[0] in ("+", "~") or (idx > 0 and combs[idx - 1] in ("+", "~")):
++                        self.has_ancestor_sibling_or_structural = True
++                self._register_combinator_invalidation(comp, suffix, subject, class_freq)
++
++    def candidate_clauses(self, node: DOMNode) -> List[StyleClause]:
++        out: List[StyleClause] = []
++        if node.html_id is not None:
++            bucket = self.by_id.get(node.html_id)
++            if bucket:
++                out.extend(bucket)
++        for cls in node.classes:
++            bucket = self.by_class.get(cls)
++            if bucket:
++                out.extend(bucket)
++        for attr_name in node.attrs:
++            bucket = self.by_attr.get(attr_name)
++            if bucket:
++                out.extend(bucket)
++        bucket = self.by_tag.get(node.tag)
++        if bucket:
++            out.extend(bucket)
++        if self.universal:
++            out.extend(self.universal)
++        return out
++
++
+ class StyleEngine:
+-    """Naive full-tree CSS style engine (baseline)."""
++    """Incremental CSS style engine eliminating full-tree selector matching."""
+ 
+     def __init__(self, dom: Dict[str, Any], rules: List[Dict[str, Any]]) -> None:
+         self.raw_rule_count = len(rules)
+@@ -477,10 +693,15 @@
+                 )
+                 clause_counter += 1
+ 
++        self.rule_index = RuleIndex(self.clauses)
+         self.nodes: Dict[str, DOMNode] = {}
+         self.root: DOMNode = self._build_subtree(dom, parent=None, sibling_index=0)
+         self._initialized = False
+ 
++        self._dirty_style: Set[str] = set()
++        self._dirty_inline: Set[str] = set()
++        self._maint_ops: int = 0
++
+     def _build_subtree(self, spec: Dict[str, Any], parent: Optional[DOMNode], sibling_index: int) -> DOMNode:
+         node_id = str(spec["node_id"])
+         tag = str(spec.get("tag", "div")).strip().lower()
+@@ -497,10 +718,7 @@
+             attrs.pop("id", None)
+ 
+         raw_classes = spec.get("classes")
+-        if raw_classes is None and "class" in attrs:
+-            classes = _normalize_classes(attrs["class"])
+-        else:
+-            classes = _normalize_classes(raw_classes)
++        classes = _normalize_classes(attrs["class"]) if (raw_classes is None and "class" in attrs) else _normalize_classes(raw_classes)
+         if classes:
+             attrs["class"] = " ".join(classes)
+         else:
+@@ -538,120 +756,308 @@
+ 
+     def _unregister_subtree(self, node: DOMNode) -> None:
+         self.nodes.pop(node.node_id, None)
++        self._dirty_style.discard(node.node_id)
++        self._dirty_inline.discard(node.node_id)
+         for ch in node.children:
+             self._unregister_subtree(ch)
+ 
+-    def _sync_classes(self, node: DOMNode, classes: List[str]) -> None:
+-        node.classes = classes
+-        node.class_set = set(classes)
+-        if classes:
+-            node.attrs["class"] = " ".join(classes)
++    def _mark_ancestors_dirty(self, node: DOMNode) -> None:
++        anc = node.parent
++        while anc is not None and not anc.has_dirty_descendant:
++            anc.has_dirty_descendant = True
++            self._maint_ops += 1
++            anc = anc.parent
++
++    def _mark_style_dirty(self, node: DOMNode) -> None:
++        if node.node_id not in self._dirty_style:
++            self._dirty_style.add(node.node_id)
++            self._mark_ancestors_dirty(node)
++
++    def _mark_inline_dirty(self, node: DOMNode) -> None:
++        if node.node_id not in self._dirty_inline and node.node_id not in self._dirty_style:
++            self._dirty_inline.add(node.node_id)
++            self._mark_ancestors_dirty(node)
++
++    def _mark_subtree_style_dirty(self, node: DOMNode) -> None:
++        stack = [node]
++        while stack:
++            curr = stack.pop()
++            self._maint_ops += 1
++            self._mark_style_dirty(curr)
++            stack.extend(curr.children)
++
++    def _invalidate_descendants(self, root_node: DOMNode, target_filter: TargetFilter) -> None:
++        if target_filter.is_empty():
++            return
++        stack = list(root_node.children)
++        while stack:
++            curr = stack.pop()
++            self._maint_ops += 1
++            if target_filter.matches_node(curr):
++                self._mark_style_dirty(curr)
++            if curr.children:
++                stack.extend(curr.children)
++
++    def _invalidate_children(self, parent_node: DOMNode, target_filter: TargetFilter) -> None:
++        if target_filter.is_empty():
++            return
++        for child in parent_node.children:
++            self._maint_ops += 1
++            if target_filter.matches_node(child):
++                self._mark_style_dirty(child)
++
++    def _invalidate_siblings_range(
++        self,
++        siblings: List[DOMNode],
++        start_idx: int,
++        max_count: Optional[int],
++        direct_filter: TargetFilter,
++        desc_filter: TargetFilter,
++    ) -> None:
++        end_idx = len(siblings) if max_count is None else min(len(siblings), start_idx + max_count)
++        check_direct = not direct_filter.is_empty()
++        check_desc = not desc_filter.is_empty()
++        for idx in range(start_idx, end_idx):
++            sib = siblings[idx]
++            self._maint_ops += 1
++            if check_direct and direct_filter.matches_node(sib):
++                self._mark_style_dirty(sib)
++            if check_desc:
++                self._invalidate_descendants(sib, desc_filter)
++
++    def _trigger_feature(self, node: DOMNode, feat: Tuple[str, str], check_self_filter: bool = False) -> None:
++        self._maint_ops += 1
++        inv = self.rule_index.feature_inv.get(feat)
++        if inv is None:
++            return
++        if not inv.self_filter.is_empty():
++            if not check_self_filter or inv.self_filter.matches_node(node):
++                self._mark_style_dirty(node)
++        if not inv.child_filter.is_empty():
++            self._invalidate_children(node, inv.child_filter)
++        if not inv.descendant_filter.is_empty():
++            self._invalidate_descendants(node, inv.descendant_filter)
++        if node.parent is not None:
++            sibs = node.parent.children
++            start = node.sibling_index + 1
++            if not inv.sibling_filter.is_empty():
++                limit = None if inv.sibling_unlimited else inv.sibling_max_adj
++                self._invalidate_siblings_range(sibs, start, limit, inv.sibling_filter, TargetFilter())
++            if not inv.sib_desc_filter.is_empty():
++                limit = None if inv.sib_desc_unlimited else inv.sib_desc_max_adj
++                self._invalidate_siblings_range(sibs, start, limit, TargetFilter(), inv.sib_desc_filter)
++
++    def _trigger_tilde_from_features(self, feats: Iterable[Tuple[str, str]], siblings: List[DOMNode], start_idx: int) -> None:
++        if start_idx >= len(siblings):
++            return
++        idx_tbl = self.rule_index
++        for feat in feats:
++            self._maint_ops += 1
++            inv = idx_tbl.feature_inv.get(feat)
++            if inv is None:
++                continue
++            if inv.sibling_unlimited and not inv.sibling_filter.is_empty():
++                self._invalidate_siblings_range(siblings, start_idx, None, inv.sibling_filter, TargetFilter())
++            if inv.sib_desc_unlimited and not inv.sib_desc_filter.is_empty():
++                self._invalidate_siblings_range(siblings, start_idx, None, TargetFilter(), inv.sib_desc_filter)
++        if not idx_tbl.tilde_universal_direct.is_empty() or not idx_tbl.tilde_universal_desc.is_empty():
++            self._invalidate_siblings_range(
++                siblings, start_idx, None, idx_tbl.tilde_universal_direct, idx_tbl.tilde_universal_desc
++            )
++
++    def _invalidate_structural_siblings(
++        self,
++        parent: DOMNode,
++        pos: int,
++        is_insert: bool,
++        was_last: bool,
++        node_feats: List[Tuple[str, str]],
++    ) -> None:
++        sibs = parent.children
++        idx_tbl = self.rule_index
++        if is_insert:
++            if pos == 0 and len(sibs) > 1:
++                self._trigger_feature(sibs[1], ("pseudo", "first-child"), check_self_filter=True)
++            if pos == len(sibs) - 1 and len(sibs) > 1:
++                self._trigger_feature(sibs[-2], ("pseudo", "last-child"), check_self_filter=True)
++            after_start = pos + 1
+         else:
+-            node.attrs.pop("class", None)
++            if pos == 0 and len(sibs) > 0:
++                self._trigger_feature(sibs[0], ("pseudo", "first-child"), check_self_filter=True)
++            if was_last and len(sibs) > 0:
++                self._trigger_feature(sibs[-1], ("pseudo", "last-child"), check_self_filter=True)
++            after_start = pos
++
++        if ("pseudo", "nth-child") in idx_tbl.feature_inv:
++            for j in range(after_start, len(sibs)):
++                self._trigger_feature(sibs[j], ("pseudo", "nth-child"), check_self_filter=True)
++
++        if idx_tbl.plus_max_chain > 0 and after_start < len(sibs):
++            self._invalidate_siblings_range(
++                sibs,
++                after_start,
++                idx_tbl.plus_max_chain,
++                idx_tbl.plus_direct_filter,
++                idx_tbl.plus_desc_filter,
++            )
+ 
+-    def _sync_id(self, node: DOMNode, new_id: Optional[str]) -> None:
+-        if new_id is not None and str(new_id) != "":
+-            node.html_id = str(new_id)
+-            node.attrs["id"] = node.html_id
+-        else:
+-            node.html_id = None
+-            node.attrs.pop("id", None)
++        self._trigger_tilde_from_features(node_feats, sibs, after_start)
+ 
+-    def _reindex_siblings(self, parent: DOMNode, start: int = 0) -> None:
++    def _reindex_siblings(self, parent: DOMNode, start: int) -> None:
+         for idx in range(start, len(parent.children)):
+             parent.children[idx].sibling_index = idx
++            self._maint_ops += 1
++
++    def _update_classes(self, node: DOMNode, new_classes: List[str]) -> None:
++        old_set = node.class_set
++        new_set = set(new_classes)
++        changed = old_set ^ new_set
++        if not changed and new_classes == node.classes:
++            return
++        node.classes = new_classes
++        node.class_set = new_set
++        if new_classes:
++            node.attrs["class"] = " ".join(new_classes)
++        else:
++            node.attrs.pop("class", None)
++        for cls in sorted(changed):
++            self._trigger_feature(node, ("class", cls))
++        self._trigger_feature(node, ("attr", "class"))
++
++    def _update_id(self, node: DOMNode, raw_id: Optional[str]) -> None:
++        new_id = str(raw_id) if (raw_id is not None and str(raw_id) != "") else None
++        old_id = node.html_id
++        if new_id == old_id:
++            return
++        node.html_id = new_id
++        if new_id is not None:
++            node.attrs["id"] = new_id
++        else:
++            node.attrs.pop("id", None)
++        if old_id is not None:
++            self._trigger_feature(node, ("id", old_id))
++        if new_id is not None:
++            self._trigger_feature(node, ("id", new_id))
++        self._trigger_feature(node, ("attr", "id"))
++
++    def _mutate_attr(self, node: DOMNode, name: str, value: Optional[str]) -> None:
++        if name == "id":
++            self._update_id(node, value)
++            return
++        if name == "class":
++            self._update_classes(node, _normalize_classes(value))
++            return
++        if value is None:
++            if name not in node.attrs:
++                return
++            node.attrs.pop(name, None)
++        else:
++            if node.attrs.get(name) == value:
++                return
++            node.attrs[name] = value
++        self._trigger_feature(node, ("attr", name))
++
++    def _mutate_inline_style(self, node: DOMNode, prop: str, raw_val: Any) -> None:
++        if raw_val is None or str(raw_val).strip() == "":
++            removed_n = node.inline_normal.pop(prop, None)
++            removed_i = node.inline_important.pop(prop, None)
++            if removed_n is not None or removed_i is not None:
++                self._mark_inline_dirty(node)
++            return
++        val, is_imp = _parse_decl_value(str(raw_val))
++        if is_imp:
++            if node.inline_important.get(prop) == val and prop not in node.inline_normal:
++                return
++            node.inline_important[prop] = val
++            node.inline_normal.pop(prop, None)
++        else:
++            if node.inline_normal.get(prop) == val and prop not in node.inline_important:
++                return
++            node.inline_normal[prop] = val
++            node.inline_important.pop(prop, None)
++        self._mark_inline_dirty(node)
++
++    def _mutate_insert_child(self, mut: Dict[str, Any]) -> None:
++        parent = self.nodes[mut["parent"]]
++        raw_idx = mut.get("index")
++        idx = len(parent.children) if raw_idx is None else max(0, min(int(raw_idx), len(parent.children)))
++        new_node = self._build_subtree(mut["node"], parent=parent, sibling_index=idx)
++        parent.children.insert(idx, new_node)
++        self._reindex_siblings(parent, idx)
++        self._mark_subtree_style_dirty(new_node)
++        self._invalidate_structural_siblings(parent, idx, True, False, _node_positive_features(new_node))
++
++    def _mutate_remove_node(self, mut: Dict[str, Any]) -> None:
++        node = self.nodes[mut["target"]]
++        if node.parent is None:
++            raise ValueError("Cannot remove root node")
++        parent = node.parent
++        old_idx = node.sibling_index
++        was_last = old_idx == len(parent.children) - 1
++        feats = _node_positive_features(node)
++        parent.children.pop(old_idx)
++        self._reindex_siblings(parent, old_idx)
++        node.parent = None
++        self._unregister_subtree(node)
++        self._invalidate_structural_siblings(parent, old_idx, False, was_last, feats)
++
++    def _mutate_move_node(self, mut: Dict[str, Any]) -> None:
++        node = self.nodes[mut["target"]]
++        if node.parent is None:
++            raise ValueError("Cannot move root node")
++        old_parent = node.parent
++        old_idx = node.sibling_index
++        new_parent = self.nodes[mut["new_parent"]]
++        raw_idx = mut.get("index")
++        post_detach_len = len(new_parent.children) - (1 if new_parent is old_parent else 0)
++        target_idx = post_detach_len if raw_idx is None else max(0, min(int(raw_idx), post_detach_len))
++        if old_parent is new_parent and target_idx == old_idx:
++            return
++
++        was_last = old_idx == len(old_parent.children) - 1
++        feats = _node_positive_features(node)
++        old_parent.children.pop(old_idx)
++        self._reindex_siblings(old_parent, old_idx)
++        self._invalidate_structural_siblings(old_parent, old_idx, False, was_last, feats)
++
++        node.parent = new_parent
++        new_parent.children.insert(target_idx, node)
++        self._reindex_siblings(new_parent, target_idx)
++        self._invalidate_structural_siblings(new_parent, target_idx, True, False, feats)
++
++        if old_parent is not new_parent or self.rule_index.has_ancestor_sibling_or_structural:
++            self._mark_subtree_style_dirty(node)
++        else:
++            self._mark_style_dirty(node)
+ 
+     def _apply_single_mutation(self, mut: Dict[str, Any]) -> None:
+         op = mut["op"]
+         if op == "set_class":
+-            node = self.nodes[mut["target"]]
+-            self._sync_classes(node, _normalize_classes(mut.get("value")))
++            self._update_classes(self.nodes[mut["target"]], _normalize_classes(mut.get("value")))
+         elif op == "add_class":
+             node = self.nodes[mut["target"]]
+             cls = str(mut["value"]).strip()
+             if cls and cls not in node.class_set:
+-                node.classes.append(cls)
+-                node.class_set.add(cls)
+-                node.attrs["class"] = " ".join(node.classes)
++                self._update_classes(node, node.classes + [cls])
+         elif op == "remove_class":
+             node = self.nodes[mut["target"]]
+             cls = str(mut["value"]).strip()
+             if cls in node.class_set:
+-                node.class_set.remove(cls)
+-                node.classes = [c for c in node.classes if c != cls]
+-                if node.classes:
+-                    node.attrs["class"] = " ".join(node.classes)
+-                else:
+-                    node.attrs.pop("class", None)
++                self._update_classes(node, [c for c in node.classes if c != cls])
+         elif op == "set_attr":
+-            node = self.nodes[mut["target"]]
+-            name = str(mut["name"]).strip().lower()
+-            val = str(mut["value"])
+-            if name == "id":
+-                self._sync_id(node, val)
+-            elif name == "class":
+-                self._sync_classes(node, _normalize_classes(val))
+-            else:
+-                node.attrs[name] = val
++            self._mutate_attr(self.nodes[mut["target"]], str(mut["name"]).strip().lower(), str(mut["value"]))
+         elif op == "remove_attr":
+-            node = self.nodes[mut["target"]]
+-            name = str(mut["name"]).strip().lower()
+-            if name == "id":
+-                self._sync_id(node, None)
+-            elif name == "class":
+-                self._sync_classes(node, [])
+-            else:
+-                node.attrs.pop(name, None)
++            self._mutate_attr(self.nodes[mut["target"]], str(mut["name"]).strip().lower(), None)
+         elif op == "set_id":
+-            node = self.nodes[mut["target"]]
+-            self._sync_id(node, mut.get("value"))
++            self._update_id(self.nodes[mut["target"]], mut.get("value"))
+         elif op == "set_inline_style":
+-            node = self.nodes[mut["target"]]
+-            prop = _normalize_prop_name(str(mut["property"]))
+-            raw_val = mut.get("value")
+-            if raw_val is None or str(raw_val).strip() == "":
+-                node.inline_normal.pop(prop, None)
+-                node.inline_important.pop(prop, None)
+-            else:
+-                val, is_imp = _parse_decl_value(str(raw_val))
+-                if is_imp:
+-                    node.inline_important[prop] = val
+-                    node.inline_normal.pop(prop, None)
+-                else:
+-                    node.inline_normal[prop] = val
+-                    node.inline_important.pop(prop, None)
++            self._mutate_inline_style(self.nodes[mut["target"]], _normalize_prop_name(str(mut["property"])), mut.get("value"))
+         elif op == "insert_child":
+-            parent = self.nodes[mut["parent"]]
+-            raw_idx = mut.get("index")
+-            idx = len(parent.children) if raw_idx is None else max(0, min(int(raw_idx), len(parent.children)))
+-            new_node = self._build_subtree(mut["node"], parent=parent, sibling_index=idx)
+-            parent.children.insert(idx, new_node)
+-            self._reindex_siblings(parent, idx)
++            self._mutate_insert_child(mut)
+         elif op == "remove_node":
+-            node = self.nodes[mut["target"]]
+-            if node.parent is None:
+-                raise ValueError("Cannot remove root node")
+-            parent = node.parent
+-            old_idx = node.sibling_index
+-            parent.children.pop(old_idx)
+-            self._reindex_siblings(parent, old_idx)
+-            node.parent = None
+-            self._unregister_subtree(node)
++            self._mutate_remove_node(mut)
+         elif op == "move_node":
+-            node = self.nodes[mut["target"]]
+-            if node.parent is None:
+-                raise ValueError("Cannot move root node")
+-            old_parent = node.parent
+-            old_idx = node.sibling_index
+-            old_parent.children.pop(old_idx)
+-            self._reindex_siblings(old_parent, old_idx)
+-
+-            new_parent = self.nodes[mut["new_parent"]]
+-            raw_idx = mut.get("index")
+-            new_idx = len(new_parent.children) if raw_idx is None else max(0, min(int(raw_idx), len(new_parent.children)))
+-            node.parent = new_parent
+-            new_parent.children.insert(new_idx, node)
+-            self._reindex_siblings(new_parent, new_idx)
++            self._mutate_move_node(mut)
+         else:
+             raise ValueError(f"Unsupported mutation op: {op!r}")
+ 
+@@ -689,29 +1095,11 @@
+ 
+         return match_at(node, len(compounds) - 1)
+ 
+-    def _compute_node_style(self, node: DOMNode, parent_style: Optional[Dict[str, str]], counters: List[int]) -> Dict[str, str]:
+-        matched: List[StyleClause] = []
+-        for clause in self.clauses:
+-            counters[1] += 1
+-            if self._match_complex(node, clause.selector, counters):
+-                matched.append(clause)
+-        matched.sort(key=lambda c: (c.selector.specificity, c.rule_index, c.clause_index))
+-
+-        normal_map: Dict[str, str] = {}
+-        important_map: Dict[str, str] = {}
+-        for clause in matched:
+-            for prop, val in clause.normal_decls:
+-                normal_map[prop] = val
+-            for prop, val in clause.important_decls:
+-                important_map[prop] = val
+-
+-        for prop, val in node.inline_normal.items():
+-            normal_map[prop] = val
+-        for prop, val in node.inline_important.items():
+-            important_map[prop] = val
+-
+-        specified: Dict[str, str] = dict(normal_map)
+-        specified.update(important_map)
++    def _compose_style_from_cached(self, node: DOMNode, parent_style: Optional[Dict[str, str]]) -> Dict[str, str]:
++        specified: Dict[str, str] = dict(node.author_normal)
++        specified.update(node.inline_normal)
++        specified.update(node.author_important)
++        specified.update(node.inline_important)
+ 
+         style: Dict[str, str] = {}
+         if parent_style is None:
+@@ -736,19 +1124,89 @@
+ 
+         return dict(sorted(style.items()))
+ 
+-    def _recompute_full_tree(self) -> Dict[str, Any]:
++    def _match_and_cache_author_rules(self, node: DOMNode, counters: List[int]) -> None:
++        candidates = self.rule_index.candidate_clauses(node)
++        matched: List[StyleClause] = []
++        for clause in candidates:
++            counters[1] += 1
++            if self._match_complex(node, clause.selector, counters):
++                matched.append(clause)
++        matched.sort(key=lambda c: (c.selector.specificity, c.rule_index, c.clause_index))
++
++        author_normal: Dict[str, str] = {}
++        author_important: Dict[str, str] = {}
++        for clause in matched:
++            for prop, val in clause.normal_decls:
++                author_normal[prop] = val
++            for prop, val in clause.important_decls:
++                author_important[prop] = val
++        node.author_normal = author_normal
++        node.author_important = author_important
++
++    def _diff_inherited_keys(self, old_style: Dict[str, str], new_style: Dict[str, str]) -> Set[str]:
++        changed: Set[str] = set()
++        for k in INHERITED_PROPERTIES:
++            if old_style.get(k) != new_style.get(k):
++                changed.add(k)
++        for k in old_style:
++            if k.startswith("--") and old_style.get(k) != new_style.get(k):
++                changed.add(k)
++        for k in new_style:
++            if k.startswith("--") and k not in old_style:
++                changed.add(k)
++        return changed
++
++    def _apply_inherited_fast_path(
++        self,
++        node: DOMNode,
++        parent_style: Dict[str, str],
++        changed_inh: Set[str],
++    ) -> Tuple[bool, Set[str]]:
++        old_style = node.computed_style
++        effective: Set[str] = set()
++        for prop in changed_inh:
++            spec_val = _explicit_specified_value(node, prop)
++            if spec_val is not None and spec_val != "inherit":
++                continue
++            target_val = parent_style.get(prop)
++            if target_val is None and prop in INHERITED_DEFAULTS:
++                target_val = INHERITED_DEFAULTS[prop]
++            if old_style.get(prop) != target_val:
++                effective.add(prop)
++
++        if not effective:
++            return False, set()
++
++        new_style = dict(old_style)
++        for prop in effective:
++            target_val = parent_style.get(prop)
++            if target_val is None and prop in INHERITED_DEFAULTS:
++                target_val = INHERITED_DEFAULTS[prop]
++            if target_val is None:
++                new_style.pop(prop, None)
++            else:
++                new_style[prop] = target_val
++        node.computed_style = dict(sorted(new_style.items()))
++        return True, effective
++
++    def compute_initial(self) -> Dict[str, Any]:
+         t0 = time.perf_counter()
+         counters = [0, 0]  # [selector_checks, rules_evaluated]
+         restyled = 0
+ 
+         def dfs(node: DOMNode, parent_style: Optional[Dict[str, str]]) -> None:
+             nonlocal restyled
+-            node.computed_style = self._compute_node_style(node, parent_style, counters)
++            node.has_dirty_descendant = False
++            self._match_and_cache_author_rules(node, counters)
++            node.computed_style = self._compose_style_from_cached(node, parent_style)
+             restyled += 1
+             for child in node.children:
+                 dfs(child, node.computed_style)
+ 
+         dfs(self.root, None)
++        self._dirty_style.clear()
++        self._dirty_inline.clear()
++        self._initialized = True
+         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 4)
+         return {
+             "computed_styles": {nid: n.computed_style for nid, n in self.nodes.items()},
+@@ -757,24 +1215,84 @@
+                 "nodes_restyled": restyled,
+                 "rules_evaluated": counters[1],
+                 "invalidated_nodes": restyled,
+-                "index_maintenance_ops": 0,
++                "index_maintenance_ops": self.rule_index.compile_ops,
+                 "elapsed_ms": elapsed_ms,
+             },
+         }
+ 
+-    def compute_initial(self) -> Dict[str, Any]:
+-        self._initialized = True
+-        return self._recompute_full_tree()
+-
+     def apply_mutations(self, mutations: List[Dict[str, Any]]) -> Dict[str, Any]:
+         if not self._initialized:
+             self.compute_initial()
++
+         t0 = time.perf_counter()
++        self._dirty_style.clear()
++        self._dirty_inline.clear()
++        self._maint_ops = 0
++
+         for mut in mutations:
+             self._apply_single_mutation(mut)
+-        result = self._recompute_full_tree()
+-        result["metrics"]["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 4)
+-        return result
++
++        dirty_style = self._dirty_style
++        dirty_inline = self._dirty_inline
++        invalidated_count = len(dirty_style | dirty_inline)
++
++        counters = [0, 0]  # [selector_checks, rules_evaluated]
++        restyled = 0
++
++        def recalc(node: DOMNode, parent_style: Optional[Dict[str, str]], changed_inh: Set[str]) -> None:
++            nonlocal restyled
++            nid = node.node_id
++            had_dirty_desc = node.has_dirty_descendant
++            node.has_dirty_descendant = False
++            next_changed_inh: Set[str] = set()
++
++            if nid in dirty_style:
++                old_style = node.computed_style
++                self._match_and_cache_author_rules(node, counters)
++                new_style = self._compose_style_from_cached(node, parent_style)
++                node.computed_style = new_style
++                restyled += 1
++                next_changed_inh = self._diff_inherited_keys(old_style, new_style)
++            elif nid in dirty_inline:
++                old_style = node.computed_style
++                new_style = self._compose_style_from_cached(node, parent_style)
++                node.computed_style = new_style
++                restyled += 1
++                next_changed_inh = self._diff_inherited_keys(old_style, new_style)
++            elif changed_inh and parent_style is not None:
++                updated, eff = self._apply_inherited_fast_path(node, parent_style, changed_inh)
++                if updated:
++                    restyled += 1
++                    next_changed_inh = eff
++
++            if next_changed_inh:
++                for child in node.children:
++                    recalc(child, node.computed_style, next_changed_inh)
++            elif had_dirty_desc:
++                for child in node.children:
++                    cid = child.node_id
++                    if child.has_dirty_descendant or cid in dirty_style or cid in dirty_inline:
++                        recalc(child, node.computed_style, set())
++
++        root_id = self.root.node_id
++        if self.root.has_dirty_descendant or root_id in dirty_style or root_id in dirty_inline:
++            recalc(self.root, None, set())
++
++        dirty_style.clear()
++        dirty_inline.clear()
++        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 4)
++
++        return {
++            "computed_styles": {nid: n.computed_style for nid, n in self.nodes.items()},
++            "metrics": {
++                "selector_checks": counters[0],
++                "nodes_restyled": restyled,
++                "rules_evaluated": counters[1],
++                "invalidated_nodes": invalidated_count,
++                "index_maintenance_ops": self._maint_ops,
++                "elapsed_ms": elapsed_ms,
++            },
++        }
+ 
+ 
+ def run(payload: Dict[str, Any]) -> Dict[str, Any]:

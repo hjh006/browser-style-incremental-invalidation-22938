@@ -1,0 +1,23 @@
+{
+  "correctness_categories": {
+    "core": 0.50,
+    "edge": 0.40,
+    "legacy": 0.10
+  },
+  "rubric_dimensions": {
+    "correctness": 0.35,
+    "performance": 0.25,
+    "code_quality_and_complexity": 0.15,
+    "test_quality": 0.15,
+    "modification_scope": 0.05,
+    "code_style": 0.05
+  },
+  "rubric_points": {
+    "correctness": 35,
+    "performance": 25,
+    "code_quality_and_complexity": 15,
+    "test_quality": 15,
+    "modification_scope": 5,
+    "code_style": 5
+  }
+}

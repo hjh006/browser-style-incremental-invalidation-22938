@@ -1,0 +1,25 @@
+test_01_cli_sample_invocation (test_base.TestBaselineStyleEngine.test_01_cli_sample_invocation) ... ok
+test_02_specificity_source_order_and_important (test_base.TestBaselineStyleEngine.test_02_specificity_source_order_and_important) ... ok
+test_03_combinators_descendant_child_and_siblings (test_base.TestBaselineStyleEngine.test_03_combinators_descendant_child_and_siblings) ... ok
+test_04_attribute_selectors_and_not_pseudo (test_base.TestBaselineStyleEngine.test_04_attribute_selectors_and_not_pseudo) ... ok
+test_05_structural_pseudos_and_sibling_insert_remove (test_base.TestBaselineStyleEngine.test_05_structural_pseudos_and_sibling_insert_remove) ... ok
+test_06_inherited_properties_and_custom_variables (test_base.TestBaselineStyleEngine.test_06_inherited_properties_and_custom_variables) ... ok
+test_07_ancestor_class_toggle_and_consecutive_undo (test_base.TestBaselineStyleEngine.test_07_ancestor_class_toggle_and_consecutive_undo) ... ok
+test_08_move_node_and_inline_style_mutation (test_base.TestBaselineStyleEngine.test_08_move_node_and_inline_style_mutation) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.185s
+
+OK
+RUNNER RESULT: passed=False cases=34/44 blockers=45 rubric_100=71.0
+  FAIL perf_01_multi_branch_localized_leaf_2000: diffs=['rules+maint work ratio 1.0000 (2041000/2041000) >= 0.05', 'checks+maint work ratio 1.0000 (2066200/2066200) >= 0.05'] blockers=['B6_PERF_BUDGET:perf_01_multi_branch_localized_leaf_2000_work_ratio_rules(1.0000>=0.05)', 'B6_PERF_BUDGET:perf_01_multi_branch_localized_leaf_2000_work_ratio_checks(1.0000>=0.05)']
+  FAIL perf_02_descendant_invalidation_scoped_2400: diffs=['rules+maint work ratio 1.0000 (1757520/1757520) >= 0.05', 'checks+maint work ratio 1.0000 (1780840/1780840) >= 0.05'] blockers=['B6_PERF_BUDGET:perf_02_descendant_invalidation_scoped_2400_work_ratio_rules(1.0000>=0.05)', 'B6_PERF_BUDGET:perf_02_descendant_invalidation_scoped_2400_work_ratio_checks(1.0000>=0.05)']
+  FAIL perf_03_sibling_invalidation_lists_2000: diffs=['rules+maint work ratio 1.0000 (1469520/1469520) >= 0.05', 'checks+maint work ratio 1.0000 (1489680/1489680) >= 0.05'] blockers=['B6_PERF_BUDGET:perf_03_sibling_invalidation_lists_2000_work_ratio_rules(1.0000>=0.05)', 'B6_PERF_BUDGET:perf_03_sibling_invalidation_lists_2000_work_ratio_checks(1.0000>=0.05)']
+  FAIL perf_04_inherited_early_stop_2500: diffs=['rules+maint work ratio 1.0000 (459180/459180) >= 0.02', 'checks+maint work ratio 1.0000 (459180/459180) >= 0.02'] blockers=['B6_PERF_BUDGET:perf_04_inherited_early_stop_2500_work_ratio_rules(1.0000>=0.02)', 'B6_PERF_BUDGET:perf_04_inherited_early_stop_2500_work_ratio_checks(1.0000>=0.02)']
+  FAIL perf_05_inline_style_hotspot_2000: diffs=['rules+maint work ratio 1.0000 (2449200/2449200) >= 0.01', 'checks+maint work ratio 1.0000 (2479440/2479440) >= 0.01'] blockers=['B6_PERF_BUDGET:perf_05_inline_style_hotspot_2000_work_ratio_rules(1.0000>=0.01)', 'B6_PERF_BUDGET:perf_05_inline_style_hotspot_2000_work_ratio_checks(1.0000>=0.01)']
+  FAIL perf_06_structural_list_insert_remove_2200: diffs=['rules+maint work ratio 1.0000 (1051050/1051050) >= 0.08', 'checks+maint work ratio 1.0000 (1067691/1067691) >= 0.08'] blockers=['B6_PERF_BUDGET:perf_06_structural_list_insert_remove_2200_work_ratio_rules(1.0000>=0.08)', 'B6_PERF_BUDGET:perf_06_structural_list_insert_remove_2200_work_ratio_checks(1.0000>=0.08)']
+  FAIL perf_07_unreferenced_and_noop_2000: diffs=['rules+maint work ratio 1.0000 (2041000/2041000) >= 0.01', 'checks+maint work ratio 1.0000 (2066200/2066200) >= 0.01'] blockers=['B6_PERF_BUDGET:perf_07_unreferenced_and_noop_2000_work_ratio_rules(1.0000>=0.01)', 'B6_PERF_BUDGET:perf_07_unreferenced_and_noop_2000_work_ratio_checks(1.0000>=0.01)']
+  FAIL perf_08_root_theme_toggle_global_2400: diffs=['rules+maint work ratio 1.0000 (439380/439380) >= 0.15', 'checks+maint work ratio 1.0000 (445220/445220) >= 0.15'] blockers=['B6_PERF_BUDGET:perf_08_root_theme_toggle_global_2400_work_ratio_rules(1.0000>=0.15)', 'B6_PERF_BUDGET:perf_08_root_theme_toggle_global_2400_work_ratio_checks(1.0000>=0.15)']
+  FAIL perf_09_rule_index_selectivity_1800: diffs=['rules+maint work ratio 1.0000 (2939200/2939200) >= 0.02', 'checks+maint work ratio 1.0000 (2961880/2961880) >= 0.02'] blockers=['B6_PERF_BUDGET:perf_09_rule_index_selectivity_1800_work_ratio_rules(1.0000>=0.02)', 'B6_PERF_BUDGET:perf_09_rule_index_selectivity_1800_work_ratio_checks(1.0000>=0.02)']
+  FAIL perf_10_realistic_spa_session_2500: diffs=['rules+maint work ratio 1.0000 (3061440/3061440) >= 0.05', 'checks+maint work ratio 1.0000 (3092942/3092942) >= 0.05'] blockers=['B6_PERF_BUDGET:perf_10_realistic_spa_session_2500_work_ratio_rules(1.0000>=0.05)', 'B6_PERF_BUDGET:perf_10_realistic_spa_session_2500_work_ratio_checks(1.0000>=0.05)']
+STARTER_EC=1 REWARD=0

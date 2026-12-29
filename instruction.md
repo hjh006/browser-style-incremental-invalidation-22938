@@ -1,0 +1,11 @@
+# Instruction — `browser-style-incremental-invalidation-22938`
+
+Optimize the Python 3.12 CSS style engine in `/workspace/engine.py` per `task.md` to eliminate naive full-tree `O(N * R)` selector matching on incremental DOM mutations while keeping computed styles 100% bit-for-bit identical to full-tree recomputation:
+
+1. **Rightmost-Compound Rule Index (SelectorMap)**: Index rules by their rightmost compound's most selective positive key (`#id`, rarest `.class`, `[attr]`, `tag`, universal) while preserving exact `(a, b, c)` specificity + stylesheet source order tie-breaking and `!important` / inline cascade precedence.
+2. **Combinator-Driven Invalidation Sets**: Track feature dependencies across non-rightmost compounds (` `, `>`, `+`, `~`, chained sibling-descendant selectors, and features inside `:not(...)`) so localized mutations invalidate only affected descendants, direct children, or following siblings rather than the full tree.
+3. **Structural Mutation & Pseudo-Class Invalidation**: Accurately invalidate affected siblings and moved/inserted subtrees on `insert_child`, `remove_node`, and `move_node` for `:first-child`, `:last-child`, `:nth-child(an+b)`, `+`, and `~` without touching unrelated subtrees.
+4. **Scoped Dirty-Bit Traversal & Inherited-Value Early-Stop**: Use `O(depth)` ancestor dirty bits (`has_dirty_descendant`) to skip clean subtrees, cache matched author declarations for `set_inline_style` fast-paths, and stop propagating inherited properties (`color`, `font-size`, `direction`, `visibility`, `--*`) whenever a child's inherited value is unchanged or explicitly overridden.
+5. **Honest Accounting & Performance Target**: Report accurate `selector_checks`, `nodes_restyled`, `rules_evaluated`, `invalidated_nodes`, `index_maintenance_ops`, and `elapsed_ms`. On multi-branch trees with localized updates, total rule-matching + index-maintenance work MUST be `< 20%` of full recompute (and `< 5%` on localized leaf/branch updates), while preserving exact global propagation on root theme toggles and consecutive undo sequences.
+
+Verify baseline tests via `python3 -m unittest test_base.py -v` and `python3 engine.py sample.json`. Use Python 3.12 standard library only and edit only `engine.py`.

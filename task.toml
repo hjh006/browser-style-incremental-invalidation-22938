@@ -1,0 +1,37 @@
+version = "1.0"
+
+[metadata]
+id = "browser-style-incremental-invalidation-22938"
+order_id = 22938
+bid_id = 83107
+title = "Browser Style Engine Incremental Invalidation to Eliminate Full-Tree Selector Matching"
+category = "performance-optimization"
+domain = "browser-engine"
+difficulty = "expert"
+language = "python"
+python_min_version = "3.12"
+stdlib_only = true
+tags = [
+  "browser-engine",
+  "css-style-engine",
+  "incremental-invalidation",
+  "selector-matching",
+  "invalidation-sets",
+  "rule-index",
+  "inherited-early-stop",
+  "performance-optimization"
+]
+
+[verifier]
+timeout_sec = 180.0
+entrypoint = "tests/test.sh"
+
+[agent]
+timeout_sec = 900.0
+
+[environment]
+build_timeout_sec = 300.0
+cpus = 2
+memory_mb = 2048
+storage_mb = 2048
+network = false

@@ -1,0 +1,290 @@
+{
+  "candidate": "/home/antigravity/deliveries/browser-style-incremental-invalidation-22938/trial",
+  "baseline_passed": true,
+  "evaluation": {
+    "passed": false,
+    "cases_passed": 44,
+    "cases_total": 44,
+    "by_category": {
+      "core": {
+        "passed": 15,
+        "total": 15
+      },
+      "edge": {
+        "passed": 15,
+        "total": 15
+      },
+      "perf": {
+        "passed": 10,
+        "total": 10
+      },
+      "legacy": {
+        "passed": 4,
+        "total": 4
+      }
+    },
+    "scaling_check": {
+      "passed": true,
+      "small_250_ms": 0.3249,
+      "large_2500_ms": 2.0043,
+      "wall_ratio_10x_tree": 4.009,
+      "small_work_ops": 115,
+      "large_work_ops": 115,
+      "large_nodes_restyled": 8,
+      "large_work_ratio_vs_full": 3.8e-05
+    },
+    "rubric": {
+      "correctness": 1.0,
+      "performance": 1.0,
+      "code_quality_and_complexity": 0.8571,
+      "test_quality": 1.0,
+      "modification_scope": 0.8,
+      "code_style": 1.0,
+      "weighted_total": 0.9686,
+      "weighted_total_100": 96.86,
+      "item_mapping": {
+        "correctness": {
+          "weight_points": 35,
+          "normalized_score": 1.0,
+          "earned_points": 35.0
+        },
+        "performance": {
+          "weight_points": 25,
+          "normalized_score": 1.0,
+          "earned_points": 25.0
+        },
+        "code_quality_and_complexity": {
+          "weight_points": 15,
+          "normalized_score": 0.8571,
+          "earned_points": 12.86
+        },
+        "test_quality": {
+          "weight_points": 15,
+          "normalized_score": 1.0,
+          "earned_points": 15.0
+        },
+        "modification_scope": {
+          "weight_points": 5,
+          "normalized_score": 0.8,
+          "earned_points": 4.0
+        },
+        "code_style": {
+          "weight_points": 5,
+          "normalized_score": 1.0,
+          "earned_points": 5.0
+        }
+      }
+    },
+    "blocker_count": 0,
+    "blockers": [],
+    "code_quality_and_complexity": {
+      "score": 0.8571,
+      "checks": {
+        "stdlib_only": true,
+        "no_bare_except": true,
+        "no_cheat_literals": true,
+        "no_dynamic_exec": true,
+        "modular_functions": true,
+        "bounded_cyclomatic_complexity": false,
+        "no_stray_prints": true
+      },
+      "bad_imports": [],
+      "bare_excepts": 0,
+      "dynamic_execs": 0,
+      "function_count": 67,
+      "max_cyclomatic_complexity": 64,
+      "cheat_hits": []
+    },
+    "test_quality": {
+      "score": 1.0,
+      "checks": {
+        "baseline_8_tests_pass": true,
+        "deterministic_reproducible": true,
+        "metric_counter_integrity": true,
+        "global_root_theme_propagation": true,
+        "consecutive_undo_integrity": true
+      }
+    },
+    "modification_scope": {
+      "score": 0.8,
+      "checks": {
+        "single_target_file": true,
+        "non_empty_patch": true,
+        "bounded_line_count": false,
+        "preserves_run_entrypoint": true,
+        "preserves_style_engine_api": true
+      },
+      "lines_total": 2178,
+      "lines_added": 1425,
+      "lines_removed": 87,
+      "disallowed_files": []
+    },
+    "code_style": {
+      "score": 1.0,
+      "checks": {
+        "no_tab_indentation": true,
+        "no_trailing_whitespace": true,
+        "max_line_len_140": true,
+        "has_module_docstring": true,
+        "no_unused_imports": true,
+        "uses_future_annotations": true
+      },
+      "tab_lines": [],
+      "trailing_ws_lines": [],
+      "long_lines": [],
+      "unused_imports": []
+    },
+    "perf_cases_summary": {
+      "perf_01_multi_branch_localized_leaf_2000": {
+        "total_selector_checks": 60,
+        "total_rules_evaluated": 50,
+        "total_index_maintenance_ops": 85,
+        "total_work_ops": 135,
+        "total_nodes_restyled": 10,
+        "full_selector_checks": 2066200,
+        "full_rules_evaluated": 2041000,
+        "full_nodes_restyled": 20410,
+        "work_ratio_rules": 6.6e-05,
+        "work_ratio_checks": 7e-05,
+        "restyle_ratio": 0.00049,
+        "harness_elapsed_ms": 47.1394
+      },
+      "perf_02_descendant_invalidation_scoped_2400": {
+        "total_selector_checks": 100,
+        "total_rules_evaluated": 68,
+        "total_index_maintenance_ops": 320,
+        "total_work_ops": 388,
+        "total_nodes_restyled": 12,
+        "full_selector_checks": 1780840,
+        "full_rules_evaluated": 1757520,
+        "full_nodes_restyled": 19528,
+        "work_ratio_rules": 0.000221,
+        "work_ratio_checks": 0.000236,
+        "restyle_ratio": 0.000615,
+        "harness_elapsed_ms": 85.333
+      },
+      "perf_03_sibling_invalidation_lists_2000": {
+        "total_selector_checks": 56,
+        "total_rules_evaluated": 44,
+        "total_index_maintenance_ops": 256,
+        "total_work_ops": 300,
+        "total_nodes_restyled": 8,
+        "full_selector_checks": 1489680,
+        "full_rules_evaluated": 1469520,
+        "full_nodes_restyled": 16328,
+        "work_ratio_rules": 0.000204,
+        "work_ratio_checks": 0.000209,
+        "restyle_ratio": 0.00049,
+        "harness_elapsed_ms": 77.7615
+      },
+      "perf_04_inherited_early_stop_2500": {
+        "total_selector_checks": 0,
+        "total_rules_evaluated": 0,
+        "total_index_maintenance_ops": 0,
+        "total_work_ops": 0,
+        "total_nodes_restyled": 1227,
+        "full_selector_checks": 459180,
+        "full_rules_evaluated": 459180,
+        "full_nodes_restyled": 7653,
+        "work_ratio_rules": 0.0,
+        "work_ratio_checks": 0.0,
+        "restyle_ratio": 0.160329,
+        "harness_elapsed_ms": 75.3302
+      },
+      "perf_05_inline_style_hotspot_2000": {
+        "total_selector_checks": 0,
+        "total_rules_evaluated": 0,
+        "total_index_maintenance_ops": 72,
+        "total_work_ops": 72,
+        "total_nodes_restyled": 12,
+        "full_selector_checks": 2479440,
+        "full_rules_evaluated": 2449200,
+        "full_nodes_restyled": 24492,
+        "work_ratio_rules": 2.9e-05,
+        "work_ratio_checks": 2.9e-05,
+        "restyle_ratio": 0.00049,
+        "harness_elapsed_ms": 72.2845
+      },
+      "perf_06_structural_list_insert_remove_2200": {
+        "total_selector_checks": 1238,
+        "total_rules_evaluated": 1083,
+        "total_index_maintenance_ops": 814,
+        "total_work_ops": 1897,
+        "total_nodes_restyled": 153,
+        "full_selector_checks": 1067691,
+        "full_rules_evaluated": 1051050,
+        "full_nodes_restyled": 13475,
+        "work_ratio_rules": 0.001805,
+        "work_ratio_checks": 0.001922,
+        "restyle_ratio": 0.011354,
+        "harness_elapsed_ms": 73.213
+      },
+      "perf_07_unreferenced_and_noop_2000": {
+        "total_selector_checks": 0,
+        "total_rules_evaluated": 0,
+        "total_index_maintenance_ops": 15,
+        "total_work_ops": 15,
+        "total_nodes_restyled": 0,
+        "full_selector_checks": 2066200,
+        "full_rules_evaluated": 2041000,
+        "full_nodes_restyled": 20410,
+        "work_ratio_rules": 7e-06,
+        "work_ratio_checks": 7e-06,
+        "restyle_ratio": 0.0,
+        "harness_elapsed_ms": 65.8116
+      },
+      "perf_08_root_theme_toggle_global_2400": {
+        "total_selector_checks": 1924,
+        "total_rules_evaluated": 1364,
+        "total_index_maintenance_ops": 646,
+        "total_work_ops": 2010,
+        "total_nodes_restyled": 4882,
+        "full_selector_checks": 445220,
+        "full_rules_evaluated": 439380,
+        "full_nodes_restyled": 4882,
+        "work_ratio_rules": 0.004575,
+        "work_ratio_checks": 0.005772,
+        "restyle_ratio": 1.0,
+        "harness_elapsed_ms": 80.578
+      },
+      "perf_09_rule_index_selectivity_1800": {
+        "total_selector_checks": 280,
+        "total_rules_evaluated": 230,
+        "total_index_maintenance_ops": 240,
+        "total_work_ops": 470,
+        "total_nodes_restyled": 40,
+        "full_selector_checks": 2961880,
+        "full_rules_evaluated": 2939200,
+        "full_nodes_restyled": 18370,
+        "work_ratio_rules": 0.00016,
+        "work_ratio_checks": 0.000176,
+        "restyle_ratio": 0.002177,
+        "harness_elapsed_ms": 69.8069
+      },
+      "perf_10_realistic_spa_session_2500": {
+        "total_selector_checks": 101,
+        "total_rules_evaluated": 82,
+        "total_index_maintenance_ops": 395,
+        "total_work_ops": 477,
+        "total_nodes_restyled": 15,
+        "full_selector_checks": 3092942,
+        "full_rules_evaluated": 3061440,
+        "full_nodes_restyled": 25512,
+        "work_ratio_rules": 0.000156,
+        "work_ratio_checks": 0.00016,
+        "restyle_ratio": 0.000588,
+        "harness_elapsed_ms": 76.3697
+      }
+    },
+    "failed_cases": []
+  },
+  "blind_trial_meta": {
+    "order_id": 22938,
+    "bid_id": 83107,
+    "model": "Antigravity Isolated Blind Subagent (Gemini series)",
+    "subagent_id": "8a0ff6129a1ebf866cc5d84a1fa42526",
+    "isolated_workspace": "/tmp/blind_trial_22938",
+    "docker_image": "b6-22938:latest",
+    "host_candidate_exit": 1
+  }
+}

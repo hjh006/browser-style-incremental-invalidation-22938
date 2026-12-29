@@ -1,0 +1,15 @@
+test_01_cli_sample_invocation (test_base.TestBaselineStyleEngine.test_01_cli_sample_invocation) ... ok
+test_02_specificity_source_order_and_important (test_base.TestBaselineStyleEngine.test_02_specificity_source_order_and_important) ... ok
+test_03_combinators_descendant_child_and_siblings (test_base.TestBaselineStyleEngine.test_03_combinators_descendant_child_and_siblings) ... ok
+test_04_attribute_selectors_and_not_pseudo (test_base.TestBaselineStyleEngine.test_04_attribute_selectors_and_not_pseudo) ... ok
+test_05_structural_pseudos_and_sibling_insert_remove (test_base.TestBaselineStyleEngine.test_05_structural_pseudos_and_sibling_insert_remove) ... ok
+test_06_inherited_properties_and_custom_variables (test_base.TestBaselineStyleEngine.test_06_inherited_properties_and_custom_variables) ... ok
+test_07_ancestor_class_toggle_and_consecutive_undo (test_base.TestBaselineStyleEngine.test_07_ancestor_class_toggle_and_consecutive_undo) ... ok
+test_08_move_node_and_inline_style_mutation (test_base.TestBaselineStyleEngine.test_08_move_node_and_inline_style_mutation) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.194s
+
+OK
+RUNNER RESULT: passed=True cases=44/44 blockers=0 rubric_100=100.0
+SOLUTION_EC=0 REWARD=1

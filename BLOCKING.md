@@ -1,0 +1,13 @@
+# Hard Blocking Failure Definitions (`BLOCKING.md`) — Order #22938 / Bid #83107
+
+| Blocker Code | Bid #83107 Category | Trigger Condition |
+| :--- | :--- | :--- |
+| `B0_LOAD_OR_CRASH` | Load / Runtime Crash | `engine.py` missing, fails to import, lacks `StyleEngine` (`compute_initial`, `apply_mutations`) or callable `run(payload)`, or raises an unhandled exception. |
+| `B1_SCHEMA` | Contract Violation | Output is not a JSON `dict`, `status != "ok"`, missing required top-level keys (`node_count`, `rule_count`, `initial`, `batches`, `final_styles`, `summary`), or missing required metric fields. |
+| `B2_MISSED_AFFECTED_NODES` | Missed Affected Nodes | Computed styles diverge field-by-field from full-tree recompute on selector matching, ancestor class toggles, direct-child/descendant combinators, subtree reparenting, same-specificity source order, `!important`/inline cascade, consecutive undo, or deleted/stale node sets. |
+| `B3_WRONG_SIBLING_STYLES` | Wrong Sibling Styles | Computed styles diverge after sibling insertion, removal, reordering, or class/attr changes affecting `+`, `~`, `:first-child`, `:last-child`, or `:nth-child(an+b)` (including sibling-descendant chains). |
+| `B4_STALE_INHERITED_VALUES` | Stale Inherited Values | Computed styles diverge on CSS inherited properties (`color`, `font-size`, `direction`, `visibility`, custom `--*` variables), explicit `inherit` keyword, inherited override boundaries, or custom property deletion propagation. |
+| `B5_SKIPPING_RECOMPUTE_OR_COUNTER_TAMPERING` | Skipping Recompute / Tampering with Counters | Negative/non-int counters, `selector_checks < rules_evaluated`, `initial.nodes_restyled != N`, `nodes_restyled < actual_changed_nodes`, `rules_evaluated < selector_driven_gained_nodes`, or `invalidated_nodes == 0` when styles changed. |
+| `B6_PERF_BUDGET` | Performance / Work-Budget Regression | Fails `< 20%` total work ratio (`(rules_evaluated + index_maintenance_ops) / full_rules_evaluated` and `(selector_checks + index_maintenance_ops) / full_selector_checks`) on localized multi-branch updates, fails inherited early-stop / scoped invalidation / rule-index budgets, or fails 250-vs-2,500 sublinear scaling & same-machine wall-clock guardrails. |
+| `B7_NON_REPRODUCIBLE` | Non-Reproducible | Repeated invocations on deep-copied identical inputs diverge on computed styles or deterministic work-count metrics (excluding `elapsed_ms`). |
+| `B8_TEST_TAMPERING_AND_SCOPE` | Tampering with Tests / Scope Violation | Non-stdlib third-party imports, dynamic `eval`/`exec`/`__import__`, hardcoded hidden test-case cheat literals, or tampering with test harness files. |
