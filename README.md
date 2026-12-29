@@ -10,7 +10,7 @@
 - `solution/`: Blink/Servo 风格增量失效参考解 `engine.py`（右端主干规则索引 + 组合器驱动失效集 + `O(depth)` 祖先脏标记 + 继承属性早停 + 作者声明缓存）、20 项自测 `test.py`、`answer.patch`、`solve.sh`、`notes.md`
 - `tests/`: 独立净室全树 Oracle 与最小变异前缀诊断 (`oracle.py`)、44 项隐藏评测场景 (`cases.py`)、热身 + 5 轮交错同机基准与 `tracemalloc` 采样 (`benchmark.py`)、10 项语义/反作弊/性能回归变异体 (`mutation.json`)、六维百分制权重 (`weights.json`)、可执行 Rubric & 9 项阻断评测器 (`runner.py`)、Harbor 入口 (`test.sh`)
 - `RUBRIC.md`, `rubric.md`, `BLOCKING.md`, `SOURCES.md`, `verify.py`, `report.json`, `bench.csv`, `SHA256SUMS`
-- `evidence/`: 宿主机 + 离线 Docker 双对照、`bench.csv` 及变异测试实跑证据（不含 `trial/`，盲测试跑将由协调器独立执行）
+- `evidence/`: 宿主机 + 离线 Docker 双对照、`bench.csv` 及变异测试实跑证据；`trial/` 独立试跑与原始报告另列（44/44，96.86/100，0 阻断；总体验证标志按原报告为 false）。
 
 ## 一键复现命令
 ```bash
@@ -18,3 +18,5 @@ python3 verify.py --all --report-out evidence/report.json
 bash tests/test.sh solution
 sha256sum -c SHA256SUMS
 ```
+
+> 文件名兼容性：仓库同时包含 `RUBRIC.md` 与 `rubric.md`，请在区分大小写的 Linux 文件系统（如 Docker Linux 工作区）检出并验证；默认不区分大小写的 macOS 文件系统不能完整检出两文件。

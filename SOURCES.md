@@ -14,6 +14,10 @@
 
 ## Licensing & Public Visibility Status
 
-- **AUTHORIZATION_STATUS**: `PENDING_CONFIRMATION`
-- Order #22938 / Bid #83107 requirements were incorporated faithfully from the project coordinator's verified bid summary; raw platform bid record access was not directly readable under builder permissions.
-- Final MIT + AI model training, evaluation, benchmarking, and derivative modification licensing grant as well as public repository visibility remain subject to explicit final confirmation by **Simon** and **PhoenAIx_Codex** prior to submission.
+- **AUTHORIZATION_STATUS**: `CONFIRMED`
+- **Rightsholder confirmation (2026-12-29)**: Simon Huang / PhoenAIx Studio explicitly confirmed publication of this repository and authorized MIT licensing of the original materials they own or have authority to license, including AI training, evaluation, benchmarking and derivative modification. The MIT license is recorded in `LICENSE`. This grant applies only to the independently produced original materials covered by that authority; it does not relicense third-party components or override upstream contractual restrictions. Python 3.12 stdlib and the base container retain their respective original licenses.
+- **Blind trial evidence**: The independently produced candidate and its original replay evidence are preserved under `trial/` (see `trial/ATTEMPT.md`, `trial/engine.py`, and `trial/review.json`). The recorded blind-trial result is 44/44 cases, rubric 96.86/100, 0 blockers; this is distinct from the reference solution and is not a new rerun by the submitting agent.
+- Builder access to the full platform bid was limited; the original winning proposal was supplied by the coordinator.
+
+
+The complete immutable file inventory and current SHA-256 digests are in `SHA256SUMS`; original trial records are retained without editing.
